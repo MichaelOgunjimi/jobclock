@@ -9,5 +9,8 @@ export function assertApplicationsQuerySucceeded(
 ) {
   if (!error) return
 
-  throw new Error(`Unable to load ${resource}.`, { cause: error })
+  // A real Error as the cause, so error tracking records the Supabase code and message.
+  throw new Error(`Unable to load ${resource}.`, {
+    cause: new Error(`${error.code ?? "no-code"}: ${error.message}`, { cause: error }),
+  })
 }
