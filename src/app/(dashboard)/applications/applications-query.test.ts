@@ -13,6 +13,16 @@ describe("assertApplicationsQuerySucceeded", () => {
     )
   })
 
+  it("keeps the database code and message on the cause for error tracking", () => {
+    try {
+      assertApplicationsQuerySucceeded({ code: "57014", message: "statement timeout" }, "applications")
+    } catch (e) {
+      expect(((e as Error).cause as Error).message).toBe("57014: statement timeout")
+      return
+    }
+    throw new Error("expected a throw")
+  })
+
   it("allows successful queries to render normally", () => {
     expect(() => assertApplicationsQuerySucceeded(null, "applications")).not.toThrow()
   })
