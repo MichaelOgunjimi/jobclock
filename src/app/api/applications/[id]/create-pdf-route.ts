@@ -49,7 +49,11 @@ export function createPdfRoute({
 
     const template = request.nextUrl.searchParams.get("template")
     const requestedFilename = request.nextUrl.searchParams.get("filename")
-    const printUrl = new URL(`/applications/${route.slug}/${printPath}`, request.nextUrl.origin)
+    // The headless browser must not go through the public domain: Cloudflare's Bot Fight Mode
+    // challenges datacenter Chrome, so the page never contains the CV. PDF_RENDER_ORIGIN points at
+    // a direct, public alias of this same deployment (the cookie is only ever sent to our own app).
+    const renderOrigin = process.env.PDF_RENDER_ORIGIN?.trim() || request.nextUrl.origin
+    const printUrl = new URL(`/applications/${route.slug}/${printPath}`, renderOrigin)
 
     if (template && templateValidator(template)) {
       printUrl.searchParams.set("template", template)
@@ -79,6 +83,17 @@ export function createPdfRoute({
           { error: `No ${errorLabel} found for this application` },
           { status: 404 },
         )
+      }
+
+      // Fail fast with the real reason instead of waiting 15s for a selector that cannot appear.
+      if (response && (response.headers()["cf-mitigated"] || response.status() >= 400)) {
+        console.error(`PDF print page not usable for ${errorLabel}`, {
+          status: response.status(),
+          host: new URL(page.url()).host,
+          cfMitigated: response.headers()["cf-mitigated"] ?? null,
+        })
+        await page.close()
+        return NextResponse.json({ error: "Failed to generate PDF" }, { status: 502 })
       }
 
       await page.emulateMediaType("print")
