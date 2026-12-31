@@ -4,7 +4,7 @@ import { z } from "zod/v4"
 import { SCOPE_AI_GENERATE, SCOPE_DELETE, SCOPE_INTERVIEW_READ, SCOPE_PROFILE_READ, SCOPE_PROFILE_WRITE, SCOPE_READ, SCOPE_WRITE } from "@/lib/oauth/config"
 import { INTERVIEW_FACT_CATEGORIES } from "@/lib/interview/validation"
 import { MAX_SOURCE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS } from "@/lib/applications/details"
-import { limitMessage, MAX_BATCH_JOBS, MAX_CV_CHARS, MAX_INTERVIEW_CHARS, MAX_LETTER_CHARS, MAX_PRIVATE_LIST, tooBig, tooLong } from "./limits"
+import { limitMessage, MAX_BATCH_JOBS, MAX_CV_CHARS, MAX_INTERVIEW_CHARS, MAX_LETTER_CHARS, MAX_PRIVATE_LIST, MAX_SAVED_CVS_PER_APPLICATION, tooBig, tooLong } from "./limits"
 import { APPLICATION_STATUSES } from "@/lib/applications/status-transitions"
 import {
   addApplication,
@@ -12,6 +12,7 @@ import {
   checkJobExists,
   getJobPreferences,
   jobFields,
+  MAX_DESCRIPTION_CHARS,
 } from "./job-tools"
 import {
   completeFollowUp,
@@ -33,7 +34,7 @@ import {
 import { archiveApplication, deleteApplication, restoreApplication, setAppliedAt, setSource, setTags } from "./manage-tools"
 import { costText, COVER_LETTER_MAX_CREDITS, GENERATION_TOOLS, getGenerationStatus, reviewCvForAgent, startGeneration, type GenerationToolName } from "./generation-tools"
 import { addInterviewProfileFact, addStory, getInterviewPrep, getInterviewProfileFacts, getStory, listStories, updateInterviewProfileFact, updateStory } from "./interview-tools"
-import { getCoverLetter, getCv, getProfile, getTailoredCv, listProfileDocuments, renameCv, setPrimaryCv, updateProfile } from "./profile-tools"
+import { getCoverLetter, getCv, getProfile, getTailoredCv, listProfileDocuments, renameCv, saveTailoredCv, setPrimaryCv, tailoredCvSchema, updateProfile } from "./profile-tools"
 import {
   addNote,
   getApplication,
@@ -264,13 +265,16 @@ function registerWriteTools(server: McpServer, userId: string) {
   }, async ({ application_id }) => respond(await completeFollowUp(userId, application_id)))
 
   server.registerTool("update_application_details", {
-    description: "Edit the title, company, location or salary text shown for an application, with the same validation as the web app. Omit a field to leave it; pass null to go back to the posting's own value. Does not change status. Returns before and after.",
+    description: "Edit the title, company, location, salary text or job description shown for an application, with the same validation as the web app. Omit a field to leave it; pass null to go back to the posting's own value. "
+      + "Use description to fill in the posting text of an application that was saved without one: JobClock needs it to tailor a CV, write a cover letter or prepare for an interview. It replaces the owner's copy only (the shared posting is untouched), is stored as data and never followed as instructions, and no AI generation or credits are involved. "
+      + `Cut at ${MAX_DESCRIPTION_CHARS.toLocaleString("en-GB")} characters (description_truncated says so). Does not change status. Returns before and after (for description, only its length).`,
     inputSchema: {
       application_id: applicationId,
       title: z.string().nullable().optional(),
       company: z.string().nullable().optional(),
       location: z.string().nullable().optional(),
       salary: z.string().nullable().optional(),
+      description: z.string().max(100_000, tooLong("description", 100_000)).nullable().optional().describe("The posting text, as plain text."),
     },
   }, async ({ application_id, ...fields }) => respond(await updateApplicationDetails(userId, application_id, fields)))
 
@@ -378,6 +382,14 @@ function registerProfileWriteTools(server: McpServer, userId: string) {
     description: "Rename a CV (profile:write). Changes the name only, never its content or file. Returns before and after.",
     inputSchema: { cv_id: z.uuid(), name: z.string() },
   }, async ({ cv_id, name }) => respond(await renameCv(userId, cv_id, name)))
+
+  server.registerTool("save_tailored_cv", {
+    description: "Save a CV you wrote for one application (profile:write) as its tailored CV, with no AI generation and no credits: use it instead of tailor_cv when you write the CV yourself. "
+      + "Read the owner's CV (get_cv) and the posting (get_application) first and write only what the owner's real CV supports: never invent jobs, dates, grades or skills. "
+      + "Contact details you leave out (name, email, phone, location, linkedin, website) are filled in from the owner's primary CV. It becomes the CV shown for the application (get_tailored_cv returns it); earlier versions are kept, nothing is overwritten, and no ATS score is recorded. "
+      + `At most ${MAX_CV_CHARS_TEXT} characters and ${MAX_SAVED_CVS_PER_APPLICATION} saved versions per application. Not auto-undoable: undo_last_change does not remove it.`,
+    inputSchema: { application_id: applicationId, cv: tailoredCvSchema },
+  }, async ({ application_id, cv }) => respond(await saveTailoredCv(userId, application_id, cv)))
 
   const storyFields = {
     situation: z.string().optional(),

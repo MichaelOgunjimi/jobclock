@@ -19,6 +19,7 @@ export type ApplicationAuditEventType =
   | "application.cv_selected"
   | "application.cv_generated"
   | "application.cv_edited"
+  | "application.cv_saved"
   | "application.cover_letter_selected"
   | "application.cover_letter_generated"
   | "application.cover_letter_edited"
