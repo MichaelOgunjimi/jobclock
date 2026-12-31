@@ -57,7 +57,7 @@ function seed(rows: Stored[] = [], { createdToday = 0 }: { createdToday?: number
         .filter((r) => r.company.toLowerCase() === params[1] && r.title.toLowerCase() === params[2] && (!since || r.createdAt >= since))
         .map(asMatch)
     }
-    if (/^insert into "jobs_cache"/.test(sql)) return [["job-new"]]
+    if (/^insert into "jobs_cache"/.test(sql)) return [["job-new", null, null, null]]
     if (/^insert into "applications"/.test(sql)) return [["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "staff-engineer-abc"]]
     if (/from "applications"/.test(sql) && /for update/.test(sql) && params.includes(OWNER)) {
       return [tableRow(applications, { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", userId: OWNER, slug: "staff-engineer-abc", status: "saved", notes: null })]
@@ -232,7 +232,7 @@ describe("no AI generation or credit use", () => {
 
   it("the web path is unchanged: it still reads the preferences and queues generation", async () => {
     resetFakeDb(({ sql }) => {
-      if (/^insert into "jobs_cache"/.test(sql)) return [["job-new"]]
+      if (/^insert into "jobs_cache"/.test(sql)) return [["job-new", null, null, null]]
       if (/^insert into "applications"/.test(sql)) return [["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "s-abc"]]
       if (/from "profiles"/.test(sql)) return [[{ auto_generate_cv_on_job_add: true }]]
       return []
@@ -386,7 +386,7 @@ describe("add_applications", () => {
       if (/count\(\*\)/.test(sql)) return [[0]]
       if (/^select .* from "applications" inner join/.test(sql)) return rows.filter((r) => r.userId === params[0]).map((r) => row(MATCH_KEYS, { id: r.id, slug: "s", status: "saved", createdAt: r.createdAt, jobTitle: r.title, jobCompany: r.company, url: r.url }))
       if (/lower\(trim/.test(sql)) return []
-      if (/^insert into "jobs_cache"/.test(sql)) return [["job-new"]]
+      if (/^insert into "jobs_cache"/.test(sql)) return [["job-new", null, null, null]]
       if (/^insert into "applications"/.test(sql)) {
         rows.push(stored({ id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", url: "https://jobs.example.com/view/7", title: "Staff Engineer", company: "Globex" }))
         return [["dddddddd-dddd-4ddd-8ddd-dddddddddddd", "s"]]

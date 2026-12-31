@@ -16,7 +16,7 @@ const APP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 const NOW = new Date("2026-11-20T10:00:00.000Z")
 const ARCHIVED_AT = new Date("2026-11-10T09:00:00.000Z")
 
-const FIND_KEYS = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany", "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "postingUrl"]
+const FIND_KEYS = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany", "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "customDescription", "jobDescription", "postingUrl", "customApplyDeadline", "customPostedAt", "jobApplyDeadline", "jobPostedAt"]
 
 type AuditEvent = { id: string; eventType: string; metadata: Record<string, unknown>; createdAt: Date }
 const state = { app: {} as Record<string, unknown>, events: [] as AuditEvent[], deletedCount: 0 }

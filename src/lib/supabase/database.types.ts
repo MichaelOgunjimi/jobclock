@@ -380,6 +380,8 @@ export type Database = {
 					custom_location: string | null;
 					custom_salary_text: string | null;
 					custom_description: string | null;
+					custom_apply_deadline: string | null;
+					custom_posted_at: string | null;
 					archived_at: string | null;
 				};
 				Insert: {
@@ -407,6 +409,8 @@ export type Database = {
 					custom_location?: string | null;
 					custom_salary_text?: string | null;
 					custom_description?: string | null;
+					custom_apply_deadline?: string | null;
+					custom_posted_at?: string | null;
 					archived_at?: string | null;
 				};
 				Update: {
@@ -434,6 +438,8 @@ export type Database = {
 					custom_location?: string | null;
 					custom_salary_text?: string | null;
 					custom_description?: string | null;
+					custom_apply_deadline?: string | null;
+					custom_posted_at?: string | null;
 					archived_at?: string | null;
 				};
 				Relationships: [];

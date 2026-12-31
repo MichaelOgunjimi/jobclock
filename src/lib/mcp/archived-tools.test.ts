@@ -85,7 +85,7 @@ describe("archived applications are hidden from lists, summaries and reminders",
 
 describe("get_application works on archived rows", () => {
   it("shows archived_at and tags", async () => {
-    const keys = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany", "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "postingUrl"]
+    const keys = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany", "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "customDescription", "jobDescription", "postingUrl", "customApplyDeadline", "customPostedAt", "jobApplyDeadline", "jobPostedAt"]
     resetFakeDb(({ sql }: RecordedQuery) => (/from "applications"/.test(sql) && !/status_events|audit/.test(sql) ? [row(keys, { id: "a", slug: "s", status: "applied", customTitle: "Old", archivedAt: ARCHIVED_AT, tags: ["remote", "dream"] })] : []))
     const result = await getApplication(OWNER, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
     expect(result).toEqual({ data: expect.objectContaining({ archived: true, archived_at: ARCHIVED_AT.toISOString(), tags: ["remote", "dream"] }) })

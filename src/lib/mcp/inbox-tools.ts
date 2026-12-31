@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, gte, inArray, lte, type SQL } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, gte, inArray, lte, sql, type SQL } from "drizzle-orm"
 import { db } from "@/lib/db"
 import {
   aiCreditBalances,
@@ -69,11 +69,13 @@ const staleConditions = (now: Date): SQL[] => [
   lte(applications.lastStatusUpdate, new Date(now.getTime() - STALE_AFTER_DAYS * DAY_MS)),
 ]
 const dayKey = (date: Date) => date.toISOString().slice(0, 10)
+/** The owner's own closing date when they set one, else the posting's. */
+const effectiveDeadline = sql<string | null>`coalesce(${applications.customApplyDeadline}, ${jobsCache.applyDeadline})`
 const deadlineConditions = (now: Date): SQL[] => [
   notArchived,
   eq(applications.status, "saved"),
-  gt(jobsCache.applyDeadline, dayKey(now)),
-  lte(jobsCache.applyDeadline, dayKey(new Date(now.getTime() + DEADLINE_WINDOW_DAYS * DAY_MS))),
+  gt(effectiveDeadline, dayKey(now)),
+  lte(effectiveDeadline, dayKey(new Date(now.getTime() + DEADLINE_WINDOW_DAYS * DAY_MS))),
 ]
 const interviewConditions = (now: Date, days: number): SQL[] => [
   notArchived,
@@ -136,11 +138,11 @@ export async function listStaleApplications(userId: string, limit: number, now =
 /** Same definition as the deadline email: saved jobs whose apply deadline is after today and at most two days away. */
 export async function listUpcomingDeadlines(userId: string, now = new Date()): Promise<ToolOutcome> {
   const rows = await db
-    .select({ ...summaryColumns, deadline: jobsCache.applyDeadline })
+    .select({ ...summaryColumns, deadline: effectiveDeadline })
     .from(applications)
     .innerJoin(jobsCache, eq(applications.jobId, jobsCache.id))
     .where(and(eq(applications.userId, userId), ...deadlineConditions(now)))
-    .orderBy(asc(jobsCache.applyDeadline))
+    .orderBy(asc(effectiveDeadline))
     .limit(50)
   const today = Date.parse(dayKey(now))
   return {
@@ -352,7 +354,16 @@ export async function completeFollowUp(userId: string, applicationId: string): P
 }
 
 type DetailField = keyof typeof JOB_DETAIL_FIELDS
-type DetailArgs = Partial<Record<DetailField, string | null>> & { description?: string | null }
+type DetailArgs = Partial<Record<DetailField, string | null>> & { description?: string | null; apply_deadline?: string | null; posted_at?: string | null }
+
+/** YYYY-MM-DD that is a real calendar day between 2000 and 2100 (a typo such as 2062 or 3026 is almost always a mistake). */
+function parseDay(field: string, value: string): { value: string } | { error: string } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  const date = match ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : null
+  if (!match || !date || date.toISOString().slice(0, 10) !== value) return { error: `${field}: use a real date as YYYY-MM-DD.` }
+  if (date.getUTCFullYear() < 2000 || date.getUTCFullYear() > 2100) return { error: `${field}: the year must be between 2000 and 2100.` }
+  return { value }
+}
 
 /** title, company, location, salary and the posting text: the edits the web app allows, with its validation. null clears the override so the posting's own value shows again. */
 export async function updateApplicationDetails(
@@ -379,7 +390,18 @@ export async function updateApplicationDetails(
     // An empty text clears the owner's copy, so the posting's own description shows again.
     changes.customDescription = text.slice(0, MAX_DESCRIPTION_CHARS) || null
   }
-  if (Object.keys(changes).length === 0) return { error: "Provide at least one of title, company, location, salary or description." }
+  for (const [field, column] of [["apply_deadline", "customApplyDeadline"], ["posted_at", "customPostedAt"]] as const) {
+    const value = args[field]
+    if (value === undefined) continue
+    if (value === null) {
+      changes[column] = null
+      continue
+    }
+    const parsed = parseDay(field, value)
+    if ("error" in parsed) return parsed
+    changes[column] = parsed.value
+  }
+  if (Object.keys(changes).length === 0) return { error: "Provide at least one of title, company, location, salary, description, apply_deadline or posted_at." }
 
   const result = await applyAuditedChangesForUser(userId, applicationId, changes, "application.details_updated", MCP_SOURCE)
   if (!result) return NOT_FOUND
@@ -389,7 +411,11 @@ export async function updateApplicationDetails(
       field,
       field === "description"
         ? (typeof row.customDescription === "string" && row.customDescription ? { characters: row.customDescription.length } : null)
-        : row[JOB_DETAIL_FIELDS[field as DetailField]] ?? null,
+        : field === "apply_deadline"
+          ? row.customApplyDeadline ?? null
+          : field === "posted_at"
+            ? row.customPostedAt ?? null
+            : row[JOB_DETAIL_FIELDS[field as DetailField]] ?? null,
     ]))
   return {
     data: {
@@ -411,6 +437,8 @@ const REVERTIBLE = {
   customCompany: { name: "company", date: false },
   customLocation: { name: "location", date: false },
   customSalaryText: { name: "salary", date: false },
+  customApplyDeadline: { name: "apply_deadline", date: false },
+  customPostedAt: { name: "posted_at", date: false },
   followUpDueAt: { name: "follow_up_due_at", date: true },
   interviewAt: { name: "interview_at", date: true },
   archivedAt: { name: "archived_at", date: true },

@@ -20,7 +20,7 @@ beforeAll(async () => {
   client = new PGlite()
   await client.exec(`
     create table jobs_cache (id uuid primary key default gen_random_uuid(), url text not null unique, source text not null, title text not null, company text not null, location text, description text, salary_min numeric, salary_max numeric, salary_currency text default 'GBP', posted_at timestamptz, scraped_at timestamptz default now(), last_seen_at timestamptz default now(), is_easy_apply boolean default false, apply_deadline date, is_remote boolean, remote_type text, industry_key text, industry_label text);
-    create table applications (id uuid primary key default gen_random_uuid(), slug text not null unique, user_id uuid not null, job_id uuid references jobs_cache(id), status text default 'saved', applied_at timestamptz, cover_letter_id uuid, selected_cv_id uuid, structure_id uuid, cover_letter_tone text, source text, notes text, tags text[], created_at timestamptz default now(), last_status_update timestamptz default now(), auto_apply_attempted boolean default false, auto_apply_success boolean, application_quality_score integer, right_to_work_confirmed boolean default false, custom_title text, custom_company text, custom_location text, custom_salary_text text, custom_description text, follow_up_due_at timestamptz, follow_up_count integer default 0, follow_up_notes text, interview_at timestamptz, archived_at timestamptz, unique (user_id, job_id));
+    create table applications (id uuid primary key default gen_random_uuid(), slug text not null unique, user_id uuid not null, job_id uuid references jobs_cache(id), status text default 'saved', applied_at timestamptz, cover_letter_id uuid, selected_cv_id uuid, structure_id uuid, cover_letter_tone text, source text, notes text, tags text[], created_at timestamptz default now(), last_status_update timestamptz default now(), auto_apply_attempted boolean default false, auto_apply_success boolean, application_quality_score integer, right_to_work_confirmed boolean default false, custom_title text, custom_company text, custom_location text, custom_salary_text text, custom_description text, custom_apply_deadline date, custom_posted_at date, follow_up_due_at timestamptz, follow_up_count integer default 0, follow_up_notes text, interview_at timestamptz, archived_at timestamptz, unique (user_id, job_id));
   `)
   mocks.db = drizzle(client, { schema })
 })
@@ -48,6 +48,18 @@ describe("extension import and the shared jobs_cache (real SQL)", () => {
     await client.query("delete from applications where user_id = $1", [SECOND])
     await save(SECOND, "First user's description")
     expect(await appFor(SECOND)).toEqual([{ custom_description: null }])
+  })
+
+  it("keeps a closing and posted date that differ from the cached row on the caller's application only", async () => {
+    const dates = "https://jobs.example.com/view/dates"
+    const run = (userId: string, extra: object) => persistJobForUser(userId, { url: dates, source: "mcp", title: "Dev", company: "Acme", description: "d", ...extra }, { keepCachedJob: true, autoGenerate: false })
+    await run(FIRST, { applyDeadline: "2027-01-06", postedAt: "2026-12-20" })
+    await run(SECOND, { applyDeadline: "2027-02-01", postedAt: "2026-12-20T09:00:00Z" })
+    const rows = async (userId: string) => (await client.query("select custom_apply_deadline::text as d, custom_posted_at::text as p from applications a join jobs_cache j on j.id = a.job_id where a.user_id = $1 and j.url = $2", [userId, dates])).rows
+    expect(await rows(FIRST)).toEqual([{ d: null, p: null }])
+    // Same posted day (the time of day is ignored), different closing date.
+    expect(await rows(SECOND)).toEqual([{ d: "2027-02-01", p: null }])
+    expect((await client.query("select apply_deadline::text as d from jobs_cache where url = $1", [dates])).rows).toEqual([{ d: "2027-01-06" }])
   })
 
   it("without keepCachedJob (scraped search results) the cache is still refreshed", async () => {
