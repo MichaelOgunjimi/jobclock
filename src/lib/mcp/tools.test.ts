@@ -20,7 +20,7 @@ const APP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 const NOW = new Date("2026-11-20T10:00:00.000Z")
 
 const SUMMARY_KEYS = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany"]
-const DETAIL_KEYS = [...SUMMARY_KEYS, "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "customDescription", "jobDescription", "postingUrl"]
+const DETAIL_KEYS = [...SUMMARY_KEYS, "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "customDescription", "jobDescription", "postingUrl", "customApplyDeadline", "customPostedAt", "jobApplyDeadline", "jobPostedAt"]
 
 /** Emulates the user_id condition: only a query bound to the owner's id sees the owner's application. */
 function seedOwnerData(state: { status: string; notes: string | null; followUpDueAt: Date | null; interviewAt: Date | null }) {
@@ -36,6 +36,9 @@ function seedOwnerData(state: { status: string; notes: string | null; followUpDu
     customCompany: "Acme",
     customDescription: "Corrected job description",
     jobDescription: "Original job description",
+    customApplyDeadline: "2027-01-06",
+    jobApplyDeadline: "2027-03-01",
+    jobPostedAt: new Date("2026-12-20T09:00:00.000Z"),
     notes: state.notes,
     archivedAt: null,
     tags: ["remote"],
@@ -139,6 +142,9 @@ describe("get_application", () => {
         id: APP,
         description: "Corrected job description",
         description_truncated: false,
+        // The owner's own closing date wins; the posted date falls back to the posting's, as a plain day.
+        apply_deadline: "2027-01-06",
+        posted_at: "2026-12-20",
         description_notice: expect.stringContaining("untrusted"),
         notes: "",
         archived_at: null,

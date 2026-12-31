@@ -1439,8 +1439,9 @@ export function ApplicationDetail({
 
   const extractedSalary = formatExtractedSalary(job)
 
-  const postedAt = job?.posted_at
-      ? new Date(job.posted_at).toLocaleDateString("en-GB", {
+  const postedOn = application.custom_posted_at ?? job?.posted_at
+  const postedAt = postedOn
+      ? new Date(postedOn).toLocaleDateString("en-GB", {
           day: "numeric",
           month: "short",
           year: "numeric",

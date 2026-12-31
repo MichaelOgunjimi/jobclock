@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm"
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
 import { applications, emailPreferences, jobsCache, profiles } from "@/lib/db/schema"
 import { DEADLINE_WINDOW_DAYS, STALE_AFTER_DAYS, STALE_STATUSES } from "@/lib/applications/attention"
@@ -107,12 +107,14 @@ export async function sendFollowUpReminders(now = new Date()): Promise<JobRunRes
  * (08:00 UTC is still the previous evening in Hawaii and Alaska).
  */
 export async function sendDeadlineReminders(now = new Date()): Promise<JobRunResult> {
+  // The owner's own closing date (set through the agent connection) wins over the posting's.
+  const deadlineOf = sql<string | null>`coalesce(${applications.customApplyDeadline}, ${jobsCache.applyDeadline})`
   const rows = (await db
     .select({
       userId: applications.userId,
       jobId: jobsCache.id,
       slug: applications.slug,
-      deadline: jobsCache.applyDeadline,
+      deadline: deadlineOf,
       timezone: profiles.timezone,
       title: jobsCache.title,
       company: jobsCache.company,
@@ -124,8 +126,8 @@ export async function sendDeadlineReminders(now = new Date()): Promise<JobRunRes
     .innerJoin(jobsCache, eq(applications.jobId, jobsCache.id))
     .leftJoin(profiles, eq(profiles.id, applications.userId))
     // Coarse UTC-date bounds that contain every zone's window; the exact local-date cut is made below.
-    .where(and(isNull(applications.archivedAt), eq(applications.status, "saved"), gt(jobsCache.applyDeadline, dayKey(new Date(now.getTime() - DAY_MS))), lte(jobsCache.applyDeadline, dayKey(new Date(now.getTime() + (DEADLINE_WINDOW_DAYS + 1) * DAY_MS)))))
-    .orderBy(asc(jobsCache.applyDeadline))).filter((row) => {
+    .where(and(isNull(applications.archivedAt), eq(applications.status, "saved"), gt(deadlineOf, dayKey(new Date(now.getTime() - DAY_MS))), lte(deadlineOf, dayKey(new Date(now.getTime() + (DEADLINE_WINDOW_DAYS + 1) * DAY_MS)))))
+    .orderBy(asc(deadlineOf))).filter((row) => {
     const today = formatLocalDate(now, row.timezone)
     return row.deadline! > today && row.deadline! <= addDaysToDate(today, DEADLINE_WINDOW_DAYS)
   })

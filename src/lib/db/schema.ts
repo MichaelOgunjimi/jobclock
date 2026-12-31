@@ -445,6 +445,9 @@ export const applications = pgTable(
     customLocation: text("custom_location"),
     customSalaryText: text("custom_salary_text"),
     customDescription: text("custom_description"),
+    // The owner's (or their agent's) own dates, for when the shared posting has none or is wrong. They win over jobs_cache's.
+    customApplyDeadline: date("custom_apply_deadline"),
+    customPostedAt: date("custom_posted_at"),
     followUpDueAt: timestamp("follow_up_due_at", { withTimezone: true }),
     followUpCount: integer("follow_up_count").default(0),
     followUpNotes: text("follow_up_notes"),

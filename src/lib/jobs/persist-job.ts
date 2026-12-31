@@ -277,11 +277,17 @@ export async function persistJobForUser(
               lastSeenAt: new Date(),
             },
       })
-      .returning({ id: jobsCache.id, description: jobsCache.description })
+      .returning({ id: jobsCache.id, description: jobsCache.description, applyDeadline: jobsCache.applyDeadline, postedAt: jobsCache.postedAt })
 
     // A shared row that already existed keeps its text; what this user supplied differs, so it lives on their application only.
     const customDescription =
       options.keepCachedJob && job.description && job.description !== cachedJob.description ? job.description : null
+
+    // Same for the dates: a shared row that already existed keeps its own, so a differing one the caller supplied stays on their application.
+    const day = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null
+    const postedOn = day(toTimestamp(job.postedAt))
+    const customApplyDeadline = options.keepCachedJob && job.applyDeadline && job.applyDeadline !== cachedJob.applyDeadline ? job.applyDeadline : null
+    const customPostedAt = options.keepCachedJob && postedOn && postedOn !== day(cachedJob.postedAt) ? postedOn : null
 
     const [insertedApplication] = await tx
       .insert(applications)
@@ -291,6 +297,8 @@ export async function persistJobForUser(
         slug: createApplicationSlug(job.title),
         status: "saved",
         ...(customDescription ? { customDescription } : {}),
+        ...(customApplyDeadline ? { customApplyDeadline } : {}),
+        ...(customPostedAt ? { customPostedAt } : {}),
       })
       .onConflictDoNothing({
         target: [applications.userId, applications.jobId],

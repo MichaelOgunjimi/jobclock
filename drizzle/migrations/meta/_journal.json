@@ -295,6 +295,13 @@
       "when": 1795716932819,
       "tag": "0041_profiles_timezone",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798687751681,
+      "tag": "0042_application_date_overrides",
+      "breakpoints": true
     }
   ]
 }

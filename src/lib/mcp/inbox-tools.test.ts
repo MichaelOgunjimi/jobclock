@@ -30,7 +30,7 @@ const NOW = new Date("2026-11-20T10:00:00.000Z")
 const DAY = 86_400_000
 
 const SUMMARY_KEYS = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany"]
-const DETAIL_KEYS = [...SUMMARY_KEYS, "notes", "followUpNotes", "followUpCount", "source", "postingUrl"]
+const DETAIL_KEYS = [...SUMMARY_KEYS, "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "customDescription", "jobDescription", "postingUrl", "customApplyDeadline", "customPostedAt", "jobApplyDeadline", "jobPostedAt"]
 
 type AuditEvent = { id: string; eventType: string; metadata: Record<string, unknown>; createdAt: Date }
 const state = {
@@ -86,7 +86,7 @@ function seed() {
     if (/^select "id", "status", "applied_at"/.test(sql)) return [[APP, state.app.status, null]]
     if (/for update/.test(sql)) return [tableRow(applications, state.app)]
     if (/from "applications"/.test(sql)) {
-      const keys = /"apply_deadline"/.test(sql) ? [...SUMMARY_KEYS, "deadline"] : /"follow_up_notes"/.test(sql) ? DETAIL_KEYS : SUMMARY_KEYS
+      const keys = /coalesce\(/.test(sql) ? [...SUMMARY_KEYS, "deadline"] : /"follow_up_notes"/.test(sql) ? DETAIL_KEYS : SUMMARY_KEYS
       return [row(keys, { ...state.app, deadline: "2026-11-22" })]
     }
     return []
@@ -184,7 +184,8 @@ describe("stale and deadline definitions match the emails", () => {
     const result = (await listUpcomingDeadlines(OWNER, NOW)) as { data: { applications: { apply_deadline: string; days_left: number }[] } }
     const query = recorded[0]
     expect(query.sql).toMatch(/inner join "jobs_cache"/)
-    expect(query.sql).toMatch(/"apply_deadline" > \$\d+ and .*"apply_deadline" <= \$\d+/)
+    // The owner's own closing date wins over the posting's.
+    expect(query.sql).toMatch(/coalesce\("applications"\."custom_apply_deadline", "jobs_cache"\."apply_deadline"\) > \$\d+ and .*coalesce\([^)]*\) <= \$\d+/)
     expect(query.params).toEqual(expect.arrayContaining(["saved", "2026-11-20", "2026-11-22"]))
     expect(result.data.applications[0]).toMatchObject({ apply_deadline: "2026-11-22", days_left: 2 })
   })
@@ -365,6 +366,23 @@ describe("update_application_details", () => {
     expect(JSON.stringify(auditInserts()[0].params)).not.toContain("Build things")
   })
 
+  it("sets and clears the closing and posted dates", async () => {
+    const set = await updateApplicationDetails(OWNER, APP, { apply_deadline: "2027-01-06", posted_at: "2026-12-27" })
+    expect(set).toEqual({ data: expect.objectContaining({ changed: true, before: { apply_deadline: null, posted_at: null }, after: { apply_deadline: "2027-01-06", posted_at: "2026-12-27" } }) })
+    expect(writes().find((query) => /^update "applications"/.test(query.sql))!.params).toEqual(expect.arrayContaining(["2027-01-06", "2026-12-27"]))
+    expect(JSON.stringify(auditInserts()[0].params)).toContain("application.details_updated")
+
+    expect(await updateApplicationDetails(OWNER, APP, { apply_deadline: null })).toEqual({ data: expect.objectContaining({ after: { apply_deadline: null } }) })
+  })
+
+  it("rejects dates that are not real days or are far from now", async () => {
+    for (const apply_deadline of ["2027-02-30", "1999-12-31", "2101-01-01", "6 Jan 2027", "2027-1-6"]) {
+      expect(await updateApplicationDetails(OWNER, APP, { apply_deadline })).toEqual({ error: expect.stringContaining("apply_deadline:") })
+    }
+    expect(await updateApplicationDetails(OWNER, APP, { posted_at: "yesterday" })).toEqual({ error: expect.stringContaining("posted_at:") })
+    expect(recorded).toHaveLength(0)
+  })
+
   it("an empty or null description goes back to the posting's own text, and an over-long one is cut and flagged", async () => {
     expect(await updateApplicationDetails(OWNER, APP, { description: null })).toEqual({ data: expect.objectContaining({ after: { description: null } }) })
     const long = await updateApplicationDetails(OWNER, APP, { description: "x".repeat(20_001) })
@@ -402,6 +420,15 @@ describe("undo_last_change", () => {
     state.app.followUpDueAt = null
     state.events = [followUpEvent(null)]
     expect(await undoLastChange(OWNER, APP)).toEqual({ data: expect.objectContaining({ changed: true }) })
+  })
+
+  it("restores a closing date the agent set, and leaves it alone once the owner changed it", async () => {
+    state.app.customApplyDeadline = "2027-01-06"
+    state.events = [mcpEvent("e1", "application.details_updated", { customApplyDeadline: { before: null, after: "2027-01-06" } })]
+    expect(await undoLastChange(OWNER, APP)).toEqual({ data: expect.objectContaining({ reverted: { apply_deadline: { from: "2027-01-06", to: null } } }) })
+
+    state.app.customApplyDeadline = "2027-01-20"
+    expect(await undoLastChange(OWNER, APP)).toEqual({ error: expect.stringContaining("apply_deadline has been changed since") })
   })
 
   it("refuses when the field was changed since by someone else, and writes nothing", async () => {

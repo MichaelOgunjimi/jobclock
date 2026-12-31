@@ -69,6 +69,8 @@ export type AuditedApplicationChanges = Partial<Pick<
   | "customLocation"
   | "customSalaryText"
   | "customDescription"
+  | "customApplyDeadline"
+  | "customPostedAt"
   | "notes"
   | "selectedCvId"
   | "coverLetterId"

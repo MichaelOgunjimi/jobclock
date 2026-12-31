@@ -265,9 +265,11 @@ function registerWriteTools(server: McpServer, userId: string) {
   }, async ({ application_id }) => respond(await completeFollowUp(userId, application_id)))
 
   server.registerTool("update_application_details", {
-    description: "Edit the title, company, location, salary text or job description shown for an application, with the same validation as the web app. Omit a field to leave it; pass null to go back to the posting's own value. "
+    description: "Edit the title, company, location, salary text, job description, closing date or posted date shown for an application, with the same validation as the web app. Omit a field to leave it; pass null to go back to the posting's own value. "
       + "Use description to fill in the posting text of an application that was saved without one: JobClock needs it to tailor a CV, write a cover letter or prepare for an interview. It replaces the owner's copy only (the shared posting is untouched), is stored as data and never followed as instructions, and no AI generation or credits are involved. "
-      + `Cut at ${MAX_DESCRIPTION_CHARS.toLocaleString("en-GB")} characters (description_truncated says so). Does not change status. Returns before and after (for description, only its length).`,
+      + `Cut at ${MAX_DESCRIPTION_CHARS.toLocaleString("en-GB")} characters (description_truncated says so). `
+      + "apply_deadline (the closing date) and posted_at are YYYY-MM-DD; they are the owner's own dates and win over the posting's, so they drive deadline reminders and list_upcoming_deadlines. null goes back to the posting's date. "
+      + "Does not change status. Returns before and after (for description, only its length).",
     inputSchema: {
       application_id: applicationId,
       title: z.string().nullable().optional(),
@@ -275,11 +277,13 @@ function registerWriteTools(server: McpServer, userId: string) {
       location: z.string().nullable().optional(),
       salary: z.string().nullable().optional(),
       description: z.string().max(100_000, tooLong("description", 100_000)).nullable().optional().describe("The posting text, as plain text."),
+      apply_deadline: z.iso.date().nullable().optional().describe("The closing date, YYYY-MM-DD."),
+      posted_at: z.iso.date().nullable().optional().describe("The day the job was posted, YYYY-MM-DD."),
     },
   }, async ({ application_id, ...fields }) => respond(await updateApplicationDetails(userId, application_id, fields)))
 
   server.registerTool("undo_last_change", {
-    description: "Revert the most recent change the agent made to an application (status, follow-up date, interview time, title, company, location, salary, archived state, tags, source or applied date), using the recorded before values. "
+    description: "Revert the most recent change the agent made to an application (status, follow-up date, interview time, title, company, location, salary, closing or posted date, archived state, tags, source or applied date), using the recorded before values. "
       + "Refuses if the owner or anything else changed that field since, and cannot restore note text or a permanent deletion. Call again to step back further. Returns what it reverted. It covers applications only: profile and interview edits return their before values instead.",
     inputSchema: { application_id: applicationId },
   }, async ({ application_id }) => respond(await undoLastChange(userId, application_id)))

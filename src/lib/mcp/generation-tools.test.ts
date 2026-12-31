@@ -32,7 +32,7 @@ const CV = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 const JOB = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 const NOW = new Date("2026-11-20T10:00:00.000Z")
 
-const FIND_KEYS = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany", "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "postingUrl"]
+const FIND_KEYS = ["id", "slug", "status", "appliedAt", "lastStatusUpdate", "followUpDueAt", "interviewAt", "customTitle", "customCompany", "jobTitle", "jobCompany", "archivedAt", "tags", "notes", "followUpNotes", "followUpCount", "source", "customDescription", "jobDescription", "postingUrl", "customApplyDeadline", "customPostedAt", "jobApplyDeadline", "jobPostedAt"]
 
 const state = { archived: false, used: 0, reviewUsed: 0, research: false, job: null as Record<string, unknown> | null, charged: 0, priorAction: null as [number, string] | null, chargedForReview: 2 }
 
