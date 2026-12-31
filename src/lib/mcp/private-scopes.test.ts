@@ -20,7 +20,7 @@ const APPLICATION_WRITE = [
 ]
 const PROFILE_READ = ["get_cover_letter", "get_cv", "get_profile", "get_tailored_cv", "list_profile_documents"]
 const INTERVIEW_READ = ["get_interview_prep", "get_interview_profile_facts", "get_story", "list_stories"]
-const PROFILE_WRITE = ["add_interview_profile_fact", "add_story", "rename_cv", "set_primary_cv", "update_interview_profile_fact", "update_profile", "update_story"]
+const PROFILE_WRITE = ["add_interview_profile_fact", "add_story", "rename_cv", "save_tailored_cv", "set_primary_cv", "update_interview_profile_fact", "update_profile", "update_story"]
 const APPLICATION_MANAGE = ["archive_application", "restore_application", "set_applied_at", "set_source", "set_tags"]
 const DELETE = ["delete_application"]
 const AI_GENERATE = ["generate_company_research", "generate_cover_letter", "generate_interview_prep", "get_generation_status", "review_cv", "tailor_cv"]

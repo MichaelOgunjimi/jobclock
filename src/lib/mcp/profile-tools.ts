@@ -1,9 +1,11 @@
-import { and, desc, eq, ne } from "drizzle-orm"
+import { and, count, desc, eq, ne } from "drizzle-orm"
+import { z } from "zod/v4"
 import { db } from "@/lib/db"
-import { coverLetters, customizedCvs, profileDocuments, profiles, userCvs } from "@/lib/db/schema"
+import { applications, coverLetters, customizedCvs, profileDocuments, profiles, userCvs } from "@/lib/db/schema"
+import { appendApplicationAuditEvents } from "@/lib/applications/audit"
 import { toExternalProfileHref } from "@/app/(dashboard)/account/account-link-utils"
 import { sanitizeCvData } from "@/lib/cv-data"
-import type { CvData } from "@/lib/supabase/database.types"
+import type { CvData, Json } from "@/lib/supabase/database.types"
 import {
   limitMessage,
   MAX_CV_CHARS,
@@ -14,11 +16,14 @@ import {
   MAX_PRIVATE_LIST,
   MAX_PROFILE_LIST_ITEM_CHARS,
   MAX_PROFILE_LIST_ITEMS,
+  MAX_SAVED_CVS_PER_APPLICATION,
   MAX_TARGET_SALARY,
+  tooBig,
   tooLong,
 } from "./limits"
 import { clip, fitRecord, notFound, ownsApplication, PRIVATE_TEXT_NOTE, recordProfileEvent } from "./private-data"
-import { iso, NOT_FOUND, type ToolOutcome } from "./tools"
+import { iso, MCP_SOURCE, NOT_FOUND, type ToolOutcome } from "./tools"
+import { cleanText } from "./job-tools"
 
 /**
  * profile:read and profile:write tools. The most private data in the app: contact details and the full text of CVs.
@@ -364,5 +369,138 @@ export async function renameCv(userId: string, cvId: string, name: string): Prom
     await tx.update(userCvs).set({ name: parsed.value }).where(and(eq(userCvs.id, cvId), eq(userCvs.userId, userId)))
     await recordProfileEvent(tx, userId, "profile.cv_renamed", { cvId, characters: parsed.value.length })
     return { data: { id: cvId, changed: true, before: { name: cv.name ?? "Untitled CV" }, after: { name: parsed.value }, to_undo: "Call rename_cv again with the before name." } }
+  })
+}
+
+// ── Save a tailored CV the agent wrote (profile:write) ──────────────────────────────────────────────────────────
+
+const text = (field: string, max: number) => z.string().max(max, tooLong(field, max))
+const list = (field: string, itemMax: number, size: number) => z.array(text(field, itemMax)).max(size, tooBig(`${field} (entries)`, size, "A CV page cannot show more."))
+const date = text("date", 40).optional().describe('As on the CV, e.g. "Sep 2024" or "Present".')
+
+const experienceItem = z.object({
+  company: text("company", 200),
+  title: text("title", 200),
+  start_date: date,
+  end_date: date,
+  description: text("description", 3000).default(""),
+  highlights: list("highlight", 500, 20).default([]),
+  location: text("location", 200).optional(),
+})
+
+/** The CV the web app stores for an application (CvData). Contact fields are optional: those left out come from the owner's primary CV. */
+export const tailoredCvSchema = z.object({
+  name: text("name", MAX_NAME_CHARS).optional(),
+  headline: text("headline", 200).optional(),
+  email: text("email", 200).optional(),
+  phone: text("phone", MAX_PHONE_CHARS).optional(),
+  location: text("location", 200).optional(),
+  linkedin: text("linkedin", MAX_LINK_CHARS).optional(),
+  website: text("website", MAX_LINK_CHARS).optional(),
+  summary: text("summary", 3000).optional(),
+  experience: z.array(experienceItem).max(20).default([]),
+  education: z.array(z.object({
+    institution: text("institution", 200),
+    degree: text("degree", 200),
+    field: text("field", 200).optional(),
+    start_date: date,
+    end_date: date,
+    grade: text("grade", 100).optional(),
+    location: text("location", 200).optional(),
+    honors: text("honors", 200).optional(),
+    relevant_modules: list("module", 100, 30).default([]),
+  })).max(10).default([]),
+  projects: z.array(z.object({
+    name: text("name", 200),
+    description: text("description", 3000).default(""),
+    highlights: list("highlight", 500, 20).default([]),
+    technologies: list("technology", 60, 30).default([]),
+    url: text("url", 500).optional(),
+    code_url: text("code_url", 500).optional(),
+    start_date: date,
+    end_date: date,
+  })).max(15).default([]),
+  skills: list("skill", 80, 100).default([]),
+  languages: list("language", 60, 20).default([]),
+  certifications: list("certification", 120, 30).default([]),
+  activities: z.array(experienceItem).max(15).default([]),
+})
+export type TailoredCvInput = z.infer<typeof tailoredCvSchema>
+
+const CONTACT_FIELDS = ["name", "email", "phone", "location", "linkedin", "website"] as const
+
+/** Control and invisible characters out of every string, like the posting text; the CV is shown and exported as it is stored. */
+function cleanStrings<T>(value: T): T {
+  if (typeof value === "string") return cleanText(value) as T
+  if (Array.isArray(value)) return value.map(cleanStrings) as T
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cleanStrings(item)])) as T
+  return value
+}
+
+/**
+ * Stores a CV the agent wrote as the newest tailored CV of one application, exactly like a generated one but with no AI
+ * call, no credits and no ATS score. Contact details left out come from the owner's primary CV. Earlier versions stay
+ * (the newest is the one shown); nothing is ever overwritten or deleted.
+ */
+export async function saveTailoredCv(userId: string, applicationId: string, input: TailoredCvInput): Promise<ToolOutcome> {
+  const cv = cleanStrings(input)
+  if (!cv.summary && !cv.skills.length && !cv.experience.length && !cv.education.length && !cv.projects.length) {
+    return { error: "The CV is empty. Send at least a summary, skills, experience, education or projects." }
+  }
+  return db.transaction(async (tx) => {
+    const [application] = await tx
+      .select({ archivedAt: applications.archivedAt })
+      .from(applications)
+      .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
+      .for("update")
+      .limit(1)
+    if (!application) return NOT_FOUND
+    if (application.archivedAt) return { error: "This application is archived. Ask the owner to restore it before saving a CV for it." }
+
+    const [{ saved }] = await tx
+      .select({ saved: count() })
+      .from(customizedCvs)
+      .where(and(eq(customizedCvs.userId, userId), eq(customizedCvs.applicationId, applicationId)))
+    if (saved >= MAX_SAVED_CVS_PER_APPLICATION) {
+      return { error: limitMessage(`Not saved: this application already has ${saved} tailored CVs`, "Each save is a new version, and the limit stops an agent that loops from filling the owner's library.", "The owner can remove old versions in the web app.") }
+    }
+
+    const [primary] = await tx
+      .select({ parsedJson: userCvs.parsedJson })
+      .from(userCvs)
+      .where(and(eq(userCvs.userId, userId), eq(userCvs.isPrimary, true)))
+      .orderBy(desc(userCvs.createdAt))
+      .limit(1)
+    const base = (primary?.parsedJson && typeof primary.parsedJson === "object" ? primary.parsedJson : {}) as Record<string, unknown>
+    const contact = Object.fromEntries(CONTACT_FIELDS.filter((field) => cv[field] === undefined && typeof base[field] === "string" && base[field]).map((field) => [field, base[field]]))
+    const stored = sanitizeCvData({ ...contact, ...Object.fromEntries(Object.entries(cv).filter(([, value]) => value !== undefined)) } as unknown as CvData)
+
+    const characters = JSON.stringify(stored).length
+    if (characters > MAX_CV_CHARS) {
+      return { error: limitMessage(`Not saved: the CV is ${characters.toLocaleString("en-GB")} characters, over the ${MAX_CV_CHARS.toLocaleString("en-GB")}-character limit`, "A CV is meant to fit a few pages, and this is the size an agent can read back in one call.", "Shorten it and try again.") }
+    }
+
+    const [inserted] = await tx
+      .insert(customizedCvs)
+      .values({ userId, applicationId, cvJson: stored as unknown as Json, atsScore: null, skillsGap: null })
+      .returning({ id: customizedCvs.id, createdAt: customizedCvs.createdAt })
+    await appendApplicationAuditEvents(tx, {
+      applicationId,
+      userId,
+      eventType: "application.cv_saved",
+      metadata: { source: MCP_SOURCE, customizedCvId: inserted.id, characters },
+    })
+    return {
+      data: {
+        id: applicationId,
+        saved: true,
+        customized_cv_id: inserted.id,
+        saved_at: iso(inserted.createdAt),
+        characters,
+        contact_from_primary_cv: Object.keys(contact),
+        versions_for_this_application: saved + 1,
+        note: "It is now the CV shown for this application (get_tailored_cv returns it). No ATS score is recorded, and no credits were used. Earlier versions are kept; undo_last_change does not remove it.",
+      },
+    }
   })
 }

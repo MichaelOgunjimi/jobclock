@@ -357,6 +357,19 @@ describe("update_application_details", () => {
     const result = await updateApplicationDetails(OWNER, APP, { company: null })
     expect(result).toEqual({ data: expect.objectContaining({ before: { company: "Acme" }, after: { company: null } }) })
   })
+
+  it("sets the description, cleaned, returning only its length and keeping the text out of the activity log", async () => {
+    const result = await updateApplicationDetails(OWNER, APP, { description: "  Build things.\u200b\nUse TypeScript.  " })
+    expect(result).toEqual({ data: expect.objectContaining({ changed: true, before: { description: null }, after: { description: { characters: 29 } } }) })
+    expect(writes().find((query) => /^update "applications"/.test(query.sql))!.params).toContain("Build things.\nUse TypeScript.")
+    expect(JSON.stringify(auditInserts()[0].params)).not.toContain("Build things")
+  })
+
+  it("an empty or null description goes back to the posting's own text, and an over-long one is cut and flagged", async () => {
+    expect(await updateApplicationDetails(OWNER, APP, { description: null })).toEqual({ data: expect.objectContaining({ after: { description: null } }) })
+    const long = await updateApplicationDetails(OWNER, APP, { description: "x".repeat(20_001) })
+    expect(long).toEqual({ data: expect.objectContaining({ description_truncated: true, after: { description: { characters: 20_000 } } }) })
+  })
 })
 
 describe("undo_last_change", () => {

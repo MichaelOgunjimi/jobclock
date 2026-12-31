@@ -16,6 +16,7 @@ const EVENT_LABELS: Record<string, string> = {
   "application.cv_selected": "Base CV changed",
   "application.cv_generated": "Tailored CV generated",
   "application.cv_edited": "Tailored CV edited",
+  "application.cv_saved": "Tailored CV saved by an agent",
   "application.cover_letter_selected": "Cover letter changed",
   "application.cover_letter_generated": "Cover letter generated",
   "application.cover_letter_edited": "Cover letter edited",

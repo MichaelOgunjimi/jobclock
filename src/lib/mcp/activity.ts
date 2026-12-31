@@ -26,6 +26,7 @@ const TOOLS: Record<string, string> = {
   "application.tags_updated": "set_tags",
   "application.source_updated": "set_source",
   "application.applied_at_updated": "set_applied_at",
+  "application.cv_saved": "save_tailored_cv",
   "application.deleted": "delete_application",
 }
 const GENERATION_TOOL_BY_KIND: Record<string, string> = {

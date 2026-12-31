@@ -38,6 +38,7 @@ import {
   updateApplicationStatus,
   type ToolOutcome,
 } from "./tools"
+import { cleanText, MAX_DESCRIPTION_CHARS } from "./job-tools"
 
 /**
  * The inbox-zero tools: what the reminder emails prompt the owner to do, and what they show. Like tools.ts, every
@@ -351,12 +352,13 @@ export async function completeFollowUp(userId: string, applicationId: string): P
 }
 
 type DetailField = keyof typeof JOB_DETAIL_FIELDS
+type DetailArgs = Partial<Record<DetailField, string | null>> & { description?: string | null }
 
-/** title, company, location and salary: the edits the web app allows, with its validation. null clears the override so the posting's own value shows again. */
+/** title, company, location, salary and the posting text: the edits the web app allows, with its validation. null clears the override so the posting's own value shows again. */
 export async function updateApplicationDetails(
   userId: string,
   applicationId: string,
-  args: Partial<Record<DetailField, string | null>>,
+  args: DetailArgs,
 ): Promise<ToolOutcome> {
   const changes: AuditedApplicationChanges = {}
   for (const field of Object.keys(JOB_DETAIL_FIELDS) as DetailField[]) {
@@ -370,13 +372,35 @@ export async function updateApplicationDetails(
     if (!parsed.success) return { error: `${field}: ${parsed.error.issues[0]?.message ?? "Invalid value"}` }
     changes[JOB_DETAIL_FIELDS[field]] = parsed.data.value
   }
-  if (Object.keys(changes).length === 0) return { error: "Provide at least one of title, company, location or salary." }
+  let descriptionTruncated = false
+  if (args.description !== undefined) {
+    const text = args.description === null ? "" : cleanText(args.description)
+    descriptionTruncated = text.length > MAX_DESCRIPTION_CHARS
+    // An empty text clears the owner's copy, so the posting's own description shows again.
+    changes.customDescription = text.slice(0, MAX_DESCRIPTION_CHARS) || null
+  }
+  if (Object.keys(changes).length === 0) return { error: "Provide at least one of title, company, location, salary or description." }
 
   const result = await applyAuditedChangesForUser(userId, applicationId, changes, "application.details_updated", MCP_SOURCE)
   if (!result) return NOT_FOUND
+  // The description can be 20,000 characters: say how long it is, not what it says.
   const view = (row: Record<string, unknown>) =>
-    Object.fromEntries(Object.keys(args).filter((field) => args[field as DetailField] !== undefined).map((field) => [field, row[JOB_DETAIL_FIELDS[field as DetailField]] ?? null]))
-  return { data: { id: applicationId, changed: result.changed, before: view(result.before), after: view(result.after) } }
+    Object.fromEntries(Object.keys(args).filter((field) => args[field as keyof DetailArgs] !== undefined).map((field) => [
+      field,
+      field === "description"
+        ? (typeof row.customDescription === "string" && row.customDescription ? { characters: row.customDescription.length } : null)
+        : row[JOB_DETAIL_FIELDS[field as DetailField]] ?? null,
+    ]))
+  return {
+    data: {
+      id: applicationId,
+      changed: result.changed,
+      before: view(result.before),
+      after: view(result.after),
+      ...(descriptionTruncated ? { description_truncated: true } : {}),
+      ...(args.description !== undefined ? { note: "The old description text is not kept in the activity log and undo_last_change cannot restore it. Call get_application before replacing it if you may need it." } : {}),
+    },
+  }
 }
 
 // ── Undo ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -436,7 +460,7 @@ export async function undoLastChange(userId: string, applicationId: string): Pro
 
   if (target.eventType === "application.status_changed") return undoStatusChange(userId, applicationId, agentEvents)
   if (!("changes" in asRecord(target.metadata))) {
-    return refuse(`the last agent change was "${target.eventType}", which cannot be reverted from here (adding an application is never undone by the agent; archive_application hides it, and only the owner, or an agent holding the separate delete permission, can delete it. A permanent deletion can never be undone).`)
+    return refuse(`the last agent change was "${target.eventType}", which cannot be reverted from here (adding an application is never undone by the agent; archive_application hides it, and only the owner, or an agent holding the separate delete permission, can delete it. A permanent deletion can never be undone; a CV saved with save_tailored_cv stays as a version).`)
   }
 
   const recorded = asRecord(asRecord(target.metadata).changes) as Record<string, { before?: Json; after?: Json }>

@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("@/lib/db", async () => ({ db: (await import("./fake-db")).fakeDb }))
 
 import { expectAllQueriesScopedTo, recorded, resetFakeDb, row, type RecordedQuery } from "./fake-db"
-import { MAX_CV_CHARS, MAX_LETTER_CHARS, MAX_PRIVATE_LIST } from "./limits"
-import { getCoverLetter, getCv, getProfile, getTailoredCv, listProfileDocuments, parseProfileUpdate, renameCv, setPrimaryCv, updateProfile } from "./profile-tools"
+import { MAX_CV_CHARS, MAX_LETTER_CHARS, MAX_PRIVATE_LIST, MAX_SAVED_CVS_PER_APPLICATION } from "./limits"
+import { getCoverLetter, getCv, getProfile, getTailoredCv, listProfileDocuments, parseProfileUpdate, renameCv, saveTailoredCv, setPrimaryCv, tailoredCvSchema, updateProfile } from "./profile-tools"
 import { runAsConnection } from "./connection-context"
 
 const OWNER = "11111111-1111-4111-8111-111111111111"
@@ -315,5 +315,66 @@ describe("set_primary_cv and rename_cv", () => {
     resetFakeDb(forOwner(() => [row(["name"], { name: "Old name" })]))
     expect(await renameCv(INTRUDER, CV1, "Mine now")).toEqual({ error: "CV not found. Use an id from list_cvs." })
     expect(statements(/^update|^insert/)).toHaveLength(0)
+  })
+})
+
+describe("save_tailored_cv", () => {
+  const SAVED_AT = "2026-11-20T10:00:00.000Z"
+  /** Scripted rows by statement: the application, how many CVs it already has, the primary CV, and the inserted row. */
+  const seed = ({ archivedAt = null as string | null, saved = 0, primary = { name: "Ada Lovelace", email: "ada@example.com", phone: "+44 7700 900000" } as Record<string, unknown> | null } = {}) =>
+    resetFakeDb(forOwner((query) => {
+      if (/^insert into "customized_cvs"/.test(query.sql)) return [["new-cv-id", SAVED_AT]]
+      if (/from "customized_cvs"/.test(query.sql)) return [[saved]]
+      if (/from "user_cvs"/.test(query.sql)) return primary ? [[primary]] : []
+      if (/from "applications"/.test(query.sql)) return [[archivedAt]]
+      return []
+    }))
+  const cv = (extra: Record<string, unknown> = {}) => tailoredCvSchema.parse({ summary: "Graduate engineer.", skills: ["TypeScript", " ", "React"], experience: [{ company: "Acme", title: "Intern", highlights: ["Built a thing"] }], ...extra })
+  const stored = () => JSON.parse(statements(/^insert into "customized_cvs"/)[0].params.find((p) => typeof p === "string" && p.startsWith("{")) as string)
+
+  it("saves the CV as a new version with no score, fills contact details from the primary CV and logs only ids and size", async () => {
+    seed()
+    const outcome = await saveTailoredCv(OWNER, APP, cv({ name: "Ada L." }))
+    expect(outcome).toMatchObject({ data: { saved: true, customized_cv_id: "new-cv-id", contact_from_primary_cv: ["email", "phone"], versions_for_this_application: 1 } })
+    expect(stored()).toMatchObject({ name: "Ada L.", email: "ada@example.com", phone: "+44 7700 900000", skills: ["TypeScript", "React"], summary: "Graduate engineer." })
+    const insert = statements(/^insert into "customized_cvs"/)[0]
+    expect(insert.params).toEqual(expect.arrayContaining([OWNER, APP]))
+    expect(insertMetadata("application_audit_events")).toMatchObject({ source: "mcp", customizedCvId: "new-cv-id" })
+    expect(JSON.stringify(recorded.filter((query) => /application_audit_events/.test(query.sql)))).not.toContain("Graduate engineer")
+    expectAllQueriesScopedTo(OWNER)
+  })
+
+  it("strips invisible characters and keeps contact details the agent supplied", async () => {
+    seed()
+    await saveTailoredCv(OWNER, APP, cv({ summary: "Hello\u200b\u202eworld", email: "me@example.com" }))
+    expect(stored()).toMatchObject({ summary: "Helloworld", email: "me@example.com" })
+  })
+
+  it("refuses an empty CV, an archived application, a foreign application and a full library, and writes nothing", async () => {
+    seed()
+    expect(await saveTailoredCv(OWNER, APP, tailoredCvSchema.parse({ name: "Ada" }))).toEqual({ error: expect.stringContaining("empty") })
+    expect(statements(/^insert/)).toHaveLength(0)
+
+    seed({ archivedAt: SAVED_AT })
+    expect(await saveTailoredCv(OWNER, APP, cv())).toEqual({ error: expect.stringContaining("archived") })
+
+    seed()
+    expect(await saveTailoredCv(INTRUDER, APP, cv())).toEqual({ error: "Application not found." })
+
+    seed({ saved: MAX_SAVED_CVS_PER_APPLICATION })
+    expect(await saveTailoredCv(OWNER, APP, cv())).toEqual({ error: expect.stringContaining("already has 25 tailored CVs") })
+    expect(statements(/^insert/)).toHaveLength(0)
+  })
+
+  it("refuses a CV over the size limit", async () => {
+    seed()
+    const big = Array.from({ length: 20 }, () => ({ company: "Acme", title: "Engineer", description: "x".repeat(3000) }))
+    expect(await saveTailoredCv(OWNER, APP, cv({ experience: big }))).toEqual({ error: expect.stringContaining("character limit") })
+    expect(statements(/^insert/)).toHaveLength(0)
+  })
+
+  it("the input schema rejects over-long text and too many entries", () => {
+    expect(tailoredCvSchema.safeParse({ summary: "x".repeat(3001) }).success).toBe(false)
+    expect(tailoredCvSchema.safeParse({ skills: Array.from({ length: 101 }, () => "a") }).success).toBe(false)
   })
 })

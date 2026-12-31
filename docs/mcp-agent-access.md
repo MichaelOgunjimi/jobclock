@@ -116,6 +116,7 @@ The numbers live in one file, `src/lib/mcp/limits.ts`; a self-hoster changes a f
 | Snooze length | 1 to 365 days (snooze_follow_up) | A follow-up more than a year away is almost always a typo. Use an explicit date for a deliberate later one. | Kept |
 | Company research text | 12,000 characters returned (get_company_research) | Keeps one reply small enough for an agent to read. Longer text is cut and flagged as truncated; the full text stays in JobClock. | Kept |
 | Stale and activity list size | 50 per call (list_stale_applications, get_application_activity; deadlines and interviews list at most 50) | Keeps replies readable. Ask for fewer or narrow the question; the web app shows everything. | Kept |
+| Saved tailored CVs | save_tailored_cv: 40,000 characters of CV and 25 versions per application | A CV is meant to fit a few pages, and each save is a new version, so an agent that loops cannot fill your library. Earlier versions are kept. | Kept |
 | Profile and CV text returned | get_cv and get_tailored_cv 40,000 characters; get_cover_letter 12,000; get_story, get_interview_prep and get_interview_profile_facts 40,000 | Keeps one reply small enough for an agent to read. A typical CV is well under a quarter of this. Longer text is cut (whole entries first) and flagged truncated with total_characters; the full text stays in JobClock. | Kept |
 | Profile and interview list size | 50 per call (list_stories and get_interview_profile_facts page with limit and offset; list_profile_documents shows the newest 50) | Keeps replies readable and stops one call from copying your whole story bank. The reply says whether there are more. | Kept |
 | Profile edit lengths | Full name 100; phone 30; links 300; desired roles and locations 20 each of 100 characters; target salary 0 to 10,000,000; CV name 100; story title 200, each story field 5,000, 20 tags of 80; about-me label 200, detail 5,000 | The story and about-me lengths are the web interview workspace's own, so an agent cannot save what you could not; the profile ones stop a typo or a runaway edit from bloating your details (the web Account form has no length limits). | Kept |
@@ -165,7 +166,7 @@ Write tools (including the archive, tag, source and applied-date tools) are only
 | `update_application_statuses` | write | Up to 25 status changes in one call, same rules and `intent` as `update_application_status`. One result per item; a failing item does not stop the others. |
 | `snooze_follow_up` | write | Push the follow-up out by `days` (1-365, counted from the current date or from now if overdue) or to a future `until` timestamp. |
 | `complete_follow_up` | write | Clear the follow-up date and reminder note (the follow-up card's Clear button). |
-| `update_application_details` | write | Edit `title`, `company`, `location`, `salary` with the web app's validation; `null` goes back to the posting's own value. Not status, ids or anything billing or AI related. |
+| `update_application_details` | write | Edit `title`, `company`, `location`, `salary` and `description` (the posting text, up to 20,000 characters; fills in a job that was saved without one) with the web app's validation; `null` goes back to the posting's own value. A description is stored as data, never followed as an instruction, and the old text cannot be restored by `undo_last_change`. Not status, ids or anything billing or AI related. |
 | `archive_application` / `restore_application` | write | Hide an application from lists, reminders, emails and stats (status untouched) or bring it back. The same audited helpers the web app uses (source `mcp`); before and after returned. |
 | `set_tags` | write | Replace the whole tag list (20 tags of 30 characters, the web app's validation). There is no add/remove variant: read `tags` from `get_application`, change the list and send all of it. |
 | `set_source` / `set_applied_at` | write | Set where it was found (60 characters) and the day applied (`YYYY-MM-DD`, not before 2000, not in the future); `null` clears. Before and after returned. |
@@ -187,6 +188,7 @@ Write tools (including the archive, tag, source and applied-date tools) are only
 | `get_interview_profile_facts` | read (`interview:read`) | The "about me" facts the interview workspace uses (`limit` max 50, `offset`, optional `category`). |
 | `update_profile` | write (`profile:write`) | Edit full name, phone, links, desired roles, locations, target salary, experience levels, right to work. Not the email, plan, billing, AI keys or notifications. Before and after returned; not auto-undoable. |
 | `set_primary_cv` / `rename_cv` | write (`profile:write`) | Change which CV is primary, or a CV's name. Never its content or file. |
+| `save_tailored_cv` | write (`profile:write`) | Save a CV the agent wrote as one application's tailored CV: no AI generation, no credits, no ATS score. Contact details left out come from your primary CV. Each save is a new version (newest shown, earlier ones kept); not for archived applications; not auto-undoable. |
 | `add_story` / `update_story` | write (`profile:write`) | Add or edit a story bank entry with the web interview workspace's own validation. |
 | `add_interview_profile_fact` / `update_interview_profile_fact` | write (`profile:write`) | Add or edit an "about me" fact (a manual fact with the same category and label is reported, not duplicated). |
 
@@ -251,7 +253,7 @@ This is the most private data in your account, so it is a separate choice and ne
 | --- | --- | --- |
 | `profile:read` | Your name, phone, links and the full text of your CVs, plus certificates, tailored CVs and cover letters | `get_profile`, `get_cv`, `list_profile_documents`, `get_tailored_cv`, `get_cover_letter` (and `list_cvs`) |
 | `interview:read` | Your interview stories and notes about yourself, saved prep and practice answers | `get_interview_prep`, `list_stories`, `get_story`, `get_interview_profile_facts` |
-| `profile:write` | Change your profile and interview material | `update_profile`, `set_primary_cv`, `rename_cv`, `add_story`, `update_story`, `add_interview_profile_fact`, `update_interview_profile_fact` |
+| `profile:write` | Change your profile and interview material | `update_profile`, `set_primary_cv`, `rename_cv`, `save_tailored_cv`, `add_story`, `update_story`, `add_interview_profile_fact`, `update_interview_profile_fact` |
 
 - Each is **off by default**, is its own tick box on the consent page and in Settings -> AI Agent, and is only offered on the consent page if the app asked for it (or named no scopes). `applications:read` stays the only default.
 - A connection that only holds the applications scopes cannot see or call any of these tools (they are not registered for it).
